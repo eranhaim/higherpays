@@ -397,7 +397,7 @@ const PaymentLink = entity('payment_links', {
     providerRequestId:     text(),              // provider's id for the create-link call
     providerLinkId:        text(),
     checkoutUrl:           text(),
-    expiresAt:             timestamp(),   // single_use only; creation + TTL, or null for a no-expiry link
+    expiresAt:             timestamp(),   // single_use only; chosen duration or workspace TTL, or null for no expiry
     paidAt:                timestamp(),   // single_use only; reusable links read payments
     archivedAt:            timestamp(),   // hidden from the default operations list
     lateCheckAt:           timestamp(),   // last late-approval poll; see migration 038

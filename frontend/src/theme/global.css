@@ -188,6 +188,7 @@ input[type=password]:hover:not(:disabled), input[type=search]:hover:not(:disable
 /* Input with a button beside it, e.g. a read-only value and its copy action. */
 .field-row { display: flex; gap: 8px; align-items: center; }
 .field-row input, .field-row textarea { flex: 1; min-width: 0; }
+.field-row select.unit { width: 7.5rem; flex: none; }
 .field-label { padding-left: 2px; }
 .form-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
 .form-row .field { flex: 1; min-width: 150px; }

@@ -111,6 +111,8 @@ export default function LinksPage() {
   const [accountId, setAccountId] = useState('');
   const [type, setType] = useState<LinkType>('single_use');
   const [noExpiry, setNoExpiry] = useState(false);
+  const [expiryAmount, setExpiryAmount] = useState('48');
+  const [expiryUnit, setExpiryUnit] = useState<'hours' | 'days'>('hours');
   const [amountText, setAmountText] = useState('');
   const [description, setDescription] = useState('');
   const [isCreating, setIsCreating] = useState(false);
@@ -166,7 +168,6 @@ export default function LinksPage() {
   const inverted = rangeIsInverted(filters);
 
   const minAmount = linkLimits?.minLinkAmount ?? linkLimits?.providerMinimum ?? 0;
-  const expiryHours = Math.round((linkLimits?.linkTtlMinutes ?? 24 * 60) / 60);
   const maxAmount = linkLimits?.maxLinkAmount ?? null;
   const amount = parseFloat(amountText) || 0;
   const belowMin = amount > 0 && amount < minAmount;
@@ -179,6 +180,8 @@ export default function LinksPage() {
       ?? allowedCurrencies.find((c) => c.checkoutSupported)?.currency ?? reportingCurrency);
     setType('single_use');
     setNoExpiry(false);
+    setExpiryAmount(String(Math.max(1, Math.round((linkLimits?.linkTtlMinutes ?? 48 * 60) / 60))));
+    setExpiryUnit('hours');
     setAmountText('');
     setDescription('');
     setCreatedUrl(null);
@@ -194,12 +197,25 @@ export default function LinksPage() {
     if (!accountId) { toast(`Pick a ${labels.account.toLowerCase()}.`); return; }
     if (!(amount >= minAmount)) { toast(`Minimum link amount is ${formatLinkMoney(minAmount)}.`); return; }
     if (aboveMax) { toast(`Maximum link amount is ${formatLinkMoney(maxAmount ?? 0)}.`); return; }
+    let expiresInMinutes: number | undefined;
+    if (type === 'single_use' && !noExpiry) {
+      const n = Number(expiryAmount);
+      const max = expiryUnit === 'days' ? 366 : 366 * 24;
+      if (!Number.isInteger(n) || n < 1 || n > max) {
+        toast(expiryUnit === 'days'
+          ? 'Expiry must be a whole number of days, up to 366.'
+          : 'Expiry must be a whole number of hours, up to a year.');
+        return;
+      }
+      expiresInMinutes = expiryUnit === 'days' ? n * 24 * 60 : n * 60;
+    }
     setIsCreating(true);
     try {
       const created = await createLink({
         accountId, type, amount, currency: linkCurrency,
         description: description.trim() || undefined,
         noExpiry: type === 'single_use' ? noExpiry : undefined,
+        expiresInMinutes,
       });
       setCreatedUrl(created.checkoutUrl);
     } catch (err) {
@@ -447,6 +463,9 @@ export default function LinksPage() {
             )}
             <DetailRow label="Amount">{detailData.amount == null ? '—' : <Money amount={detailData.amount} currency={detailData.currency} emphasis />}</DetailRow>
             <DetailRow label="Created"><DateCell ts={detailData.createdAt} /></DetailRow>
+            {detailData.type === 'single_use' && (
+              <DetailRow label="Expires">{detailData.expiresAt ? <DateCell ts={detailData.expiresAt} /> : 'No expiry'}</DetailRow>
+            )}
             {detailData.paidAt && <DetailRow label="Paid"><DateCell ts={detailData.paidAt} /></DetailRow>}
             {detailQuery.data && (
               <>
@@ -547,14 +566,31 @@ export default function LinksPage() {
         </Select>
         <Select id="link-type" label="Type" value={type} onChange={(v) => setType(v as LinkType)}
           hint={type === 'single_use'
-            ? noExpiry
-              ? 'Closes on the first payment. Stays open until then — no deadline.'
-              : `Closes on the first payment, or after ${expiryHours} ${expiryHours === 1 ? 'hour' : 'hours'} if nobody pays.`
+            ? 'Closes on the first payment.'
             : 'Stays open through any number of payments until you cancel it.'}>
           {LINK_TYPES
             .filter((t) => t !== 'reusable' || linkLimits?.reusableLinksEnabled !== false)
             .map((t) => <option key={t} value={t}>{LINK_TYPE_LABELS[t]}</option>)}
         </Select>
+        {type === 'single_use' && (
+          <div className="field">
+            <label htmlFor="link-expiry">Expires after</label>
+            <div className="field-row">
+              <input id="link-expiry" type="number" min={1} step={1} inputMode="numeric"
+                disabled={noExpiry} value={expiryAmount} onChange={(e) => setExpiryAmount(e.target.value)} />
+              <select id="link-expiry-unit" className="unit" aria-label="Expiry unit"
+                disabled={noExpiry} value={expiryUnit} onChange={(e) => setExpiryUnit(e.target.value as 'hours' | 'days')}>
+                <option value="hours">hours</option>
+                <option value="days">days</option>
+              </select>
+            </div>
+            <p className="sub">
+              {noExpiry
+                ? 'This link stays open until it is paid or cancelled.'
+                : 'If nobody pays in this time, the checkout URL stops working.'}
+            </p>
+          </div>
+        )}
         {type === 'single_use' && (
           <label className="check-row">
             <input type="checkbox" checked={noExpiry} onChange={(e) => setNoExpiry(e.target.checked)} />

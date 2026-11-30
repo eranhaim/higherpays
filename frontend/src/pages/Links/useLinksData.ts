@@ -16,6 +16,8 @@ export interface CreateLinkFormInput {
   description?: string;
   /** single_use only: create a link that never times out. */
   noExpiry?: boolean;
+  /** single_use only: how long this link stays open. Omitted uses the workspace TTL. */
+  expiresInMinutes?: number;
 }
 
 export interface UseLinksDataResult {

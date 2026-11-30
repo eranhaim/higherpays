@@ -36,6 +36,32 @@ test('a reusable link never expires, whatever the setting', async () => {
   assert.equal(row.expires_at, null);
 });
 
+test('a single-use link can set its own expiry', async () => {
+  const t = await createTenant(app);
+  const account = await createAccount(app, t);
+  const link = (await request(app).post(`/workspaces/${t.workspaceId}/links`).set(t.authHeaders)
+    .send({ accountId: account.id, type: 'single_use', amount: 50, currency: 'EUR', expiresInMinutes: 90 })
+    .expect(201)).body;
+
+  const row = (await pool.query(
+    'SELECT created_at, expires_at FROM payment_links WHERE id = $1', [link.id])).rows[0];
+  const minutes = (new Date(row.expires_at) - new Date(row.created_at)) / 60000;
+  assert.ok(Math.abs(minutes - 90) < 1, `expected about 90 minutes, got ${minutes}`);
+});
+
+test('no expiry and a custom expiry cannot be sent together', async () => {
+  const t = await createTenant(app);
+  const account = await createAccount(app, t);
+  await request(app).post(`/workspaces/${t.workspaceId}/links`).set(t.authHeaders)
+    .send({
+      accountId: account.id, type: 'single_use', amount: 50, currency: 'EUR',
+      noExpiry: true, expiresInMinutes: 60,
+    }).expect(400);
+  await request(app).post(`/workspaces/${t.workspaceId}/links`).set(t.authHeaders)
+    .send({ accountId: account.id, type: 'single_use', amount: 50, currency: 'EUR', expiresInMinutes: 0 })
+    .expect(400);
+});
+
 test('the limits endpoint reports the platform default until one is set', async () => {
   const t = await createTenant(app);
   const limits = (await request(app).get(`/workspaces/${t.workspaceId}/link-limits`)

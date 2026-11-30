@@ -22,6 +22,10 @@ const router = express.Router({ mergeParams: true });
 const { wid, uid } = require('../lib/scope');
 
 const MIN_FIXED_AMOUNT = 3;             // provider minimum: 3 USD/EUR
+// MantaPay has no documented per-link expiry on the APM start request, and
+// their support said there is no fixed maximum. A year is the guard against
+// a mistyped duration; a link with no deadline sends noExpiry instead.
+const MAX_LINK_EXPIRY_MINUTES = 366 * 24 * 60;
 
 function isValidMoneyAmount(value) {
   return typeof value === 'number'
@@ -325,14 +329,26 @@ router.get('/:id', requirePermission('links.view'), asyncHandler(async (req, res
   });
 }));
 
-// POST /  { accountId, type: 'single_use'|'reusable', amount, currency, description?, noExpiry? }
+// POST /  { accountId, type, amount, currency, description?, noExpiry?, expiresInMinutes? }
 // The customer is attached later, when the agent completes the payment's details.
 // noExpiry keeps a single_use link open until it is paid or cancelled by hand.
+// expiresInMinutes overrides the workspace TTL for that one single_use link.
 router.post('/', requirePermission('links.create'), asyncHandler(async (req, res) => {
-  const { accountId, type, amount, currency, description, noExpiry } = req.body || {};
+  const { accountId, type, amount, currency, description, noExpiry, expiresInMinutes } = req.body || {};
   if (!accountId) return badRequest(res, 'accountId is required', ['accountId']);
   if (description != null && typeof description !== 'string') return badRequest(res, 'description must be text', ['description']);
   if (noExpiry != null && typeof noExpiry !== 'boolean') return badRequest(res, 'noExpiry must be true or false', ['noExpiry']);
+  if (noExpiry === true && expiresInMinutes != null) {
+    return badRequest(res, 'a link cannot have both noExpiry and expiresInMinutes', ['noExpiry', 'expiresInMinutes']);
+  }
+  if (expiresInMinutes != null && (
+    typeof expiresInMinutes !== 'number'
+    || !Number.isInteger(expiresInMinutes)
+    || expiresInMinutes < 1
+    || expiresInMinutes > MAX_LINK_EXPIRY_MINUTES
+  )) {
+    return badRequest(res, `expiresInMinutes must be a whole number from 1 to ${MAX_LINK_EXPIRY_MINUTES}`, ['expiresInMinutes']);
+  }
   if (!vocab.LINK_TYPE.includes(type)) return badRequest(res, `type must be one of ${vocab.LINK_TYPE.join(', ')}`, ['type']);
   if (!/^[A-Za-z]{3}$/.test(currency || '')) return badRequest(res, 'currency must be a 3-letter code', ['currency']);
   if (!isValidMoneyAmount(amount)) {
@@ -397,9 +413,11 @@ router.post('/', requirePermission('links.create'), asyncHandler(async (req, res
     }
 
     const checkoutUrl = payUrl(referenceId);
-    const ttlMinutes = ws.link_ttl_minutes == null ? config.linkTtlMinutes : Number(ws.link_ttl_minutes);
-    // A reusable link never has a deadline; a single_use one gets the TTL unless
-    // it was explicitly created with no expiry.
+    const ttlMinutes = expiresInMinutes != null
+      ? expiresInMinutes
+      : (ws.link_ttl_minutes == null ? config.linkTtlMinutes : Number(ws.link_ttl_minutes));
+    // A reusable link never has a deadline. A single_use one uses the minutes
+    // chosen on this link, or the workspace TTL, unless it was created with no expiry.
     const expiresAt = type === 'single_use' && !noExpiry
       ? new Date(Date.now() + ttlMinutes * 60_000)
       : null;
@@ -422,7 +440,15 @@ router.post('/', requirePermission('links.create'), asyncHandler(async (req, res
   if (result.validation) return badRequest(res, result.validation, result.fields);
   if (result.err) return res.status(404).json({ error: result.err });
 
-  await audit({ workspaceId: wid(req), actorUserId: uid(req), action: 'link.create', entityType: 'payment_link', entityId: result.link.id, metadata: { type, amount: amt, currency: cur, noExpiry: result.link.expires_at == null && type === 'single_use' } });
+  await audit({
+    workspaceId: wid(req), actorUserId: uid(req), action: 'link.create',
+    entityType: 'payment_link', entityId: result.link.id,
+    metadata: {
+      type, amount: amt, currency: cur,
+      noExpiry: result.link.expires_at == null && type === 'single_use',
+      expiresInMinutes: expiresInMinutes ?? null,
+    },
+  });
   res.status(201).json(publicLink(result.link));
 }));
 

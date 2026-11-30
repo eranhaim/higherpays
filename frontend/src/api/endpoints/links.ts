@@ -3,9 +3,9 @@ import { workspacePath } from '../workspacePath';
 import type { Page } from '../types';
 
 /**
- * single_use dies on the first payment, or after the link TTL (default 48h) if
- * nobody pays — unless it was created with no expiry, when it stays open until
- * paid or cancelled by hand.
+ * single_use dies on the first payment, or after the expiry chosen for that
+ * link (the workspace TTL when none was chosen) — unless it was created with
+ * no expiry, when it stays open until paid or cancelled by hand.
  * reusable stays open through any number of payments until someone cancels it.
  */
 export type LinkType = 'single_use' | 'reusable';
@@ -121,6 +121,8 @@ export interface CreateLinkInput {
   description?: string;
   /** single_use only: create a link that never times out. */
   noExpiry?: boolean;
+  /** single_use only: how long this link stays open. Omitted uses the workspace TTL. */
+  expiresInMinutes?: number;
 }
 
 /** Server-side filters for the link list. Empty fields are simply not sent. */
