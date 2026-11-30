@@ -31,12 +31,23 @@ async function httpGet(url) {
   return { ok: r.ok, status: r.status, text };
 }
 
+function decodeFormValue(value) {
+  const spaced = String(value).replace(/\+/g, ' ');
+  try { return decodeURIComponent(spaced); } catch { return spaced; }
+}
+
+// The by-order JSON still carries reply_desc form-encoded: "Suspected+fraud".
+function readStatusReplyDescription(transaction) {
+  const text = reply.readReplyDescription(transaction);
+  return text == null ? null : decodeFormValue(text);
+}
+
 /** Parse the form-encoded reply used by the by-TransID mode. */
 function parseFormReply(text) {
   const out = {};
   for (const part of String(text || '').split('&')) {
     const i = part.indexOf('=');
-    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).replace(/\+/g, ' '));
+    if (i > 0) out[part.slice(0, i).trim()] = decodeFormValue(part.slice(i + 1));
   }
   return out;
 }
@@ -68,7 +79,7 @@ async function getStatusByOrder(companyNum, order, hashKey) {
   const transactions = (body.data || []).map((d) => ({
     // camelCase here, snake_case in notifications — accept whatever arrives
     replyCode: reply.readReplyCode(d),
-    replyDesc: reply.readReplyDescription(d),
+    replyDesc: readStatusReplyDescription(d),
     transId: d.trans_id != null ? String(d.trans_id) : (d.TransID != null ? String(d.TransID) : null),
     date: parseTransDate(d.trans_date),
     amount: d.trans_amount != null ? Number(d.trans_amount) : null,

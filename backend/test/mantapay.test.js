@@ -153,8 +153,22 @@ test('pending and abandoned webhooks do not become decline events', () => {
 
 test('an unfilled MantaPay placeholder is no reason at all', () => {
   assert.equal(reply.readReplyDescription({ reply_desc: '@replyDesc@' }), null);
-  assert.equal(reply.declineFields('declined', { code: '5220', reason: '@replyDesc@' }).reason,
+  assert.equal(reply.declineFields('declined', { code: '017', reason: '@replyDesc@' }).reason,
     reply.UNSPECIFIED_DECLINE_REASON);
+});
+
+// 28 Nov: four "5059" declines of one customer showed "Suspected fraud" once
+// and "declined without giving a reason" three times.
+test('a known code without text gets the wording MantaPay uses for that code', () => {
+  const fields = reply.declineFields('declined', {
+    code: '5059',
+    reason: null,
+    codeSource: reply.DECLINE_SOURCE.status,
+    reasonSource: reply.DECLINE_SOURCE.status,
+  });
+  assert.equal(fields.reason, 'Suspected fraud');
+  assert.equal(fields.reasonSource, 'derived_no_provider_text',
+    'MantaPay did not send this text with this attempt');
 });
 
 // A USD link paid by a EUR Google Pay card (24 Nov): trans_* hold the converted
@@ -397,6 +411,26 @@ test('status lookup preserves the provider decline code and display reason', asy
     assert.equal(result.status, 'declined');
     assert.equal(result.replyCode, '100.051');
     assert.equal(result.replyDesc, 'Insufficient funds');
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+// 28 Nov: the by-order lookup answered "Suspected+fraud" and reasons such as
+// "Unable+to+complete+transaction+%28communication+failure%29" reached staff.
+test('the by-order status lookup decodes the decline text', async () => {
+  const originalFetch = global.fetch;
+  global.fetch = async () => ({
+    ok: true,
+    status: 200,
+    text: async () => JSON.stringify({
+      error: '0',
+      data: [{ trans_id: '178551', replyCode: '521', replyDesc: 'Unable+to+complete+transaction+%28communication+failure%29' }],
+    }),
+  });
+  try {
+    const result = await status.getStatusByOrder('3771097', 'HP-TEST', 'key');
+    assert.equal(result.transactions[0].replyDesc, 'Unable to complete transaction (communication failure)');
   } finally {
     global.fetch = originalFetch;
   }

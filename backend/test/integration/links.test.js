@@ -6,6 +6,25 @@ const { app, pool } = require('../helpers/setup');
 const { createTenant, createAccount } = require('../helpers/tenant');
 const { endpointFor, buildPaidPayload, postWebhook, newTransId } = require('../helpers/webhook');
 
+// 28 Nov: MantaPay's servers stopped answering and payers saw
+// {"error":"server_error"} in their browser.
+test('a payer sees a readable page when the payment provider is unavailable', async () => {
+  const t = await createTenant(app);
+  const account = await createAccount(app, t);
+  const link = (await request(app).post(`/workspaces/${t.workspaceId}/links`).set(t.authHeaders)
+    .send({ accountId: account.id, type: 'single_use', amount: 25, currency: 'EUR' }).expect(201)).body;
+  const { apm } = require('../../src/providers/mantapay');
+  const startApm = apm.startApm;
+  apm.startApm = async () => { throw Object.assign(new Error('mantapay_apm_failed'), { status: 502 }); };
+  try {
+    const res = await request(app).get(`/pay/${link.referenceId}`).expect(503);
+    assert.match(res.headers['content-type'], /text\/html/);
+    assert.match(res.text, /Payment temporarily unavailable/);
+  } finally {
+    apm.startApm = startApm;
+  }
+});
+
 test('a single-use link carries its HigherPays order in the public URL and has a deadline', async () => {
   const t = await createTenant(app);
   const account = await createAccount(app, t);
