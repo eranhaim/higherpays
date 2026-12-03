@@ -44,18 +44,31 @@ export interface AnalyticsReport {
     revenuePerLink: number;
   };
   agents: Array<{
+    agentId: string;
     name: string;
     revenue: number;
     agencyProfit: number;
     sales: number;
+    linksCreated: number;
     conversionPct: number | null;
     aov: number;
   }>;
+  /**
+   * Sales split by account. An agent receives their own split, on a net
+   * basis and without the payout columns; an account owner receives none.
+   */
   accounts: Array<{
+    accountId: string;
     name: string;
     revenue: number;
-    accountPayout: number;
-    agencyProfit: number;
+    sales: number;
+    /** This account's share of the revenue in the table. */
+    sharePct: number;
+    linksCreated: number;
+    /** Null when no link was created for this account in the window. */
+    conversionPct: number | null;
+    accountPayout?: number;
+    agencyProfit?: number;
   }>;
   customers: {
     repeatRatePct: number;

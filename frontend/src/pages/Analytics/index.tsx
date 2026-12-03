@@ -121,12 +121,19 @@ function buildCSV(report: AnalyticsReport, workspaceName: string, filters: Analy
   if (seesAgencyFigures) {
     push('');
     push(`${labels.agent.toUpperCase()} LEADERBOARD`);
-    push(labels.agent, 'Revenue', 'Sales', 'Conversion %', 'Avg order');
-    report.agents.forEach((r) => push(r.name, r.revenue, r.sales, r.conversionPct ?? '', r.aov));
+    push(labels.agent, 'Revenue', 'Sales', 'Links', 'Conversion %', 'Avg order');
+    report.agents.forEach((r) => push(r.name, r.revenue, r.sales, r.linksCreated, r.conversionPct ?? '', r.aov));
+  }
+  if (report.accounts.length > 0) {
     push('');
-    push(`${labels.account.toUpperCase()} PERFORMANCE`);
-    push(labels.account, 'Revenue', `${labels.account} payout`, 'Agency profit');
-    report.accounts.forEach((r) => push(r.name, r.revenue, r.accountPayout, r.agencyProfit));
+    push(`SALES BY ${labels.account.toUpperCase()}`);
+    if (seesAgencyFigures) {
+      push(labels.account, 'Revenue', 'Sales', 'Share %', 'Links', 'Conversion %', `${labels.account} payout`, 'Agency profit');
+      report.accounts.forEach((r) => push(r.name, r.revenue, r.sales, r.sharePct, r.linksCreated, r.conversionPct ?? '', r.accountPayout, r.agencyProfit));
+    } else {
+      push(labels.account, 'Net', 'Sales', 'Share %', 'Links', 'Conversion %');
+      report.accounts.forEach((r) => push(r.name, r.revenue, r.sales, r.sharePct, r.linksCreated, r.conversionPct ?? ''));
+    }
   }
   return rows.join('\n');
 }
@@ -160,16 +167,32 @@ export default function AnalyticsPage() {
     { key: 'name', header: labels.agent, render: (r) => <span className="cname">{r.name}</span> },
     { key: 'revenue', header: 'Revenue', align: 'right', render: (r) => <Money currency={currency} amount={r.revenue} direction="in" /> },
     { key: 'sales', header: 'Sales', align: 'right', render: (r) => <span className="mono">{r.sales}</span> },
+    { key: 'links', header: 'Links', align: 'right', render: (r) => <span className="mono">{r.linksCreated}</span> },
     { key: 'conversion', header: 'Conversion', align: 'right', render: (r) => <span className="mono">{r.conversionPct === null ? '—' : pct(r.conversionPct)}</span> },
     { key: 'aov', header: 'Avg order', align: 'right', render: (r) => <Money currency={currency} amount={r.aov} /> },
   ];
 
   const accountColumns: Column<AccountRow>[] = [
     { key: 'name', header: labels.account, render: (r) => <span className="cname">{r.name}</span> },
-    { key: 'revenue', header: 'Revenue', align: 'right', render: (r) => <Money currency={currency} amount={r.revenue} direction="in" /> },
-    { key: 'payout', header: `${labels.account} payout`, align: 'right', render: (r) => <Money currency={currency} amount={r.accountPayout} direction="out" /> },
-    { key: 'profit', header: 'Agency profit', align: 'right', render: (r) => <Money currency={currency} amount={r.agencyProfit} direction="in" /> },
+    { key: 'revenue', header: canScope ? 'Revenue' : 'Net', align: 'right', render: (r) => <Money currency={currency} amount={r.revenue} direction="in" /> },
+    { key: 'sales', header: 'Sales', align: 'right', render: (r) => <span className="mono">{r.sales}</span> },
+    { key: 'share', header: 'Share', align: 'right', render: (r) => <span className="mono">{pct(r.sharePct)}</span> },
+    { key: 'links', header: 'Links', align: 'right', render: (r) => <span className="mono">{r.linksCreated}</span> },
+    { key: 'conversion', header: 'Conversion', align: 'right', render: (r) => <span className="mono">{r.conversionPct === null ? '—' : pct(r.conversionPct)}</span> },
+    ...(canScope ? [
+      { key: 'payout', header: `${labels.account} payout`, align: 'right', render: (r) => <Money currency={currency} amount={r.accountPayout ?? 0} direction="out" /> },
+      { key: 'profit', header: 'Agency profit', align: 'right', render: (r) => <Money currency={currency} amount={r.agencyProfit ?? 0} direction="in" /> },
+    ] satisfies Column<AccountRow>[] : []),
   ];
+
+  const selectedAgentName = agents.find((a) => a.id === filters.agentId)?.name;
+  const accountTableTitle = selectedAgentName
+    ? `${selectedAgentName} — sales by ${labels.account.toLowerCase()}`
+    : canScope ? `${labels.account} performance` : `Your sales by ${labels.account.toLowerCase()}`;
+  const showAgent = (agentId: string) => {
+    setFilters((f) => ({ ...f, agentId, accountId: '' }));
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const range: DateRange = { from: filters.from, to: filters.to };
   const setRange = (r: DateRange) => setFilters((f) => ({ ...f, ...r }));
@@ -307,20 +330,22 @@ export default function AnalyticsPage() {
           </div>
         </div>
 
-        {/* Both tables rank people against each other, so they belong to the
-            roles that run the workspace. The server sends empty arrays to
-            everyone else. */}
-        {canScope && (
-          <>
-            <section>
-              <h2 className="sechead">{labels.agent} leaderboard</h2>
-              <DataTable columns={agentColumns} rows={report.agents.map((r, i) => ({ ...r, rank: i + 1 }))} rowKey={(_, i) => String(i)} emptyTitle="No sales in this period." />
-            </section>
-            <section>
-              <h2 className="sechead">{labels.account} performance</h2>
-              <DataTable columns={accountColumns} rows={report.accounts} rowKey={(_, i) => String(i)} emptyTitle="No sales in this period." />
-            </section>
-          </>
+        {/* The leaderboard ranks people against each other, so it belongs to
+            the roles that run the workspace. An agent still gets their own
+            split by account; the server sends an account owner neither. */}
+        {canScope && !filters.agentId && (
+          <section>
+            <h2 className="sechead">{labels.agent} leaderboard</h2>
+            <p className="sub">Click a row to see that {labels.agent.toLowerCase()}'s sales by {labels.account.toLowerCase()}.</p>
+            <DataTable columns={agentColumns} rows={report.agents.map((r, i) => ({ ...r, rank: i + 1 }))} rowKey={(r) => r.agentId}
+              onRowClick={(r) => showAgent(r.agentId)} emptyTitle="No sales in this period." />
+          </section>
+        )}
+        {(canScope || report.scope === 'agent') && (
+          <section>
+            <h2 className="sechead">{accountTableTitle}</h2>
+            <DataTable columns={accountColumns} rows={report.accounts} rowKey={(r) => r.accountId} emptyTitle="No links or sales in this period." />
+          </section>
         )}
       </div>}
 

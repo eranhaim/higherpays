@@ -79,10 +79,13 @@ router.get('/', requirePermission('analytics.view'), asyncHandler(async (req, re
     // Link funnel: links issued in the window, and what happened to them.
     const linkWhere = `WHERE pl.workspace_id = $3 AND pl.created_at >= $1 AND pl.created_at <= $2 AND pl.archived_at IS NULL AND pl.currency = ${CUR}`;
     const scopedLinkWhere = linkWhere + (scoped ? ` AND ${linkCol} = $4` : '');
+    // A reusable link stays 'active' after it is paid, so its status alone
+    // cannot say whether it converted.
+    const LINK_IS_PAID = `(pl.status IN ('pending','done') OR pl.paid_at IS NOT NULL
+      OR EXISTS (SELECT 1 FROM payments p WHERE p.payment_link_id = pl.id AND p.status = 'paid' AND p.archived_at IS NULL))`;
     const fn = (await c.query(`
       SELECT COUNT(*) AS created,
-        COUNT(*) FILTER (WHERE pl.status IN ('pending','done') OR pl.paid_at IS NOT NULL
-                            OR EXISTS (SELECT 1 FROM payments p WHERE p.payment_link_id = pl.id AND p.status = 'paid' AND p.archived_at IS NULL)) AS paid,
+        COUNT(*) FILTER (WHERE ${LINK_IS_PAID}) AS paid,
         COUNT(*) FILTER (WHERE pl.status = 'cancelled') AS cancelled,
         COUNT(*) FILTER (WHERE pl.status = 'expired' OR (pl.status = 'active' AND pl.expires_at < now())) AS expired
       FROM payment_links pl ${scopedLinkWhere}`, P)).rows[0];
@@ -101,15 +104,43 @@ router.get('/', requirePermission('analytics.view'), asyncHandler(async (req, re
       ${RE_WHERE} GROUP BY u.full_name, ag.id ORDER BY revenue DESC`, P)).rows;
     const agentLinks = (await c.query(`
       SELECT pl.created_by_agent_id AS agent_id, COUNT(*) AS created,
-             COUNT(*) FILTER (WHERE pl.status IN ('pending','done')) AS paid
+             COUNT(*) FILTER (WHERE ${LINK_IS_PAID}) AS paid
       FROM payment_links pl ${scopedLinkWhere} AND pl.created_by_agent_id IS NOT NULL GROUP BY pl.created_by_agent_id`, P)).rows;
     const byAgent = Object.fromEntries(agentLinks.map((r) => [r.agent_id, r]));
 
-    const accounts = (await c.query(`
-      SELECT a.name, COALESCE(SUM(re.gross),0) AS revenue,
+    const accountSales = (await c.query(`
+      SELECT a.id, a.name, COALESCE(SUM(${REVENUE}),0) AS revenue,
+             COUNT(*) FILTER (WHERE re.entry_type='sale') AS sales,
              COALESCE(SUM(re.account_amount),0) AS account_payout, COALESCE(SUM(re.agency_amount),0) AS agency_profit
       ${RE_FROM} JOIN accounts a ON a.id = re.account_id
-      ${RE_WHERE} GROUP BY a.name ORDER BY revenue DESC`, P)).rows;
+      ${RE_WHERE} GROUP BY a.id, a.name`, P)).rows;
+    // A creator the agent made links for but sold nothing to still belongs in
+    // the split: it is where their conversion is 0%.
+    const accountLinks = (await c.query(`
+      SELECT a.id, a.name, COUNT(*) AS created, COUNT(*) FILTER (WHERE ${LINK_IS_PAID}) AS paid
+      FROM payment_links pl JOIN accounts a ON a.id = pl.account_id
+      ${scopedLinkWhere} GROUP BY a.id, a.name`, P)).rows;
+    const accountRows = new Map();
+    for (const r of accountLinks) accountRows.set(r.id, { accountId: r.id, name: r.name, links: r });
+    for (const r of accountSales) accountRows.set(r.id, { ...accountRows.get(r.id), accountId: r.id, name: r.name, sales: r });
+    const accountRevenueTotal = accountSales.reduce((sum, r) => sum + toNumber(r.revenue), 0);
+    const accounts = [...accountRows.values()].map(({ accountId, name, sales, links }) => {
+      const accountRevenue = sales ? toNumber(sales.revenue) : 0;
+      const created = links ? toNumber(links.created) : 0;
+      return {
+        accountId,
+        name,
+        revenue: accountRevenue,
+        sales: sales ? toNumber(sales.sales) : 0,
+        sharePct: accountRevenueTotal ? +(accountRevenue / accountRevenueTotal * 100).toFixed(1) : 0,
+        linksCreated: created,
+        conversionPct: created ? Math.round(toNumber(links.paid) / created * 100) : null,
+        ...(seesAgencyFigures ? {
+          accountPayout: sales ? toNumber(sales.account_payout) : 0,
+          agencyProfit: sales ? toNumber(sales.agency_profit) : 0,
+        } : {}),
+      };
+    }).sort((a, b) => b.revenue - a.revenue || b.linksCreated - a.linksCreated);
 
     const perCust = (await c.query(`
       SELECT p.customer_id AS id, COALESCE(SUM(${REVENUE}),0) AS rev
@@ -174,17 +205,18 @@ router.get('/', requirePermission('analytics.view'), asyncHandler(async (req, re
         conversionPct: created ? Math.round(toNumber(fn.paid) / created * 100) : 0,
         revenuePerLink: created ? +(revenue / created).toFixed(2) : 0,
       },
-      // Per-party tables compare people to each other, so they belong to the
+      // The agent table compares people to each other, so it belongs to the
       // roles that manage the workspace.
       agents: seesAgencyFigures ? agents.map((r) => {
         const l = byAgent[r.agent_id]; const cCreated = l ? toNumber(l.created) : 0; const cPaid = l ? toNumber(l.paid) : 0;
-        return { name: r.name, revenue: toNumber(r.revenue), agencyProfit: toNumber(r.agency_profit), sales: toNumber(r.sales),
+        return { agentId: r.agent_id, name: r.name, revenue: toNumber(r.revenue), agencyProfit: toNumber(r.agency_profit), sales: toNumber(r.sales),
+          linksCreated: cCreated,
           conversionPct: cCreated ? Math.round(cPaid / cCreated * 100) : null,
           aov: toNumber(r.sales) ? toNumber(r.revenue) / toNumber(r.sales) : 0 };
       }) : [],
-      accounts: seesAgencyFigures ? accounts.map((r) => ({
-        name: r.name, revenue: toNumber(r.revenue), accountPayout: toNumber(r.account_payout), agencyProfit: toNumber(r.agency_profit),
-      })) : [],
+      // An agent sees how their own sales split across the accounts they sell
+      // for. An account owner would only see their own account here.
+      accounts: scope.kind === 'account' ? [] : accounts,
       customers: {
         repeatRatePct: toNumber(repeat.any_c) ? Math.round(toNumber(repeat.repeat_c) / toNumber(repeat.any_c) * 100) : 0,
         freq: +toNumber(repeat.freq).toFixed(1),
