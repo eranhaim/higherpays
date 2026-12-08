@@ -2,6 +2,7 @@
 
 // MantaPay's S2S APM request starts the payment page and returns a
 // D3Redirect. The browser is then sent to the provider's CentroBill page.
+const crypto = require('crypto');
 const config = require('../config');
 const sig = require('./mantapay-signature');
 const { fetchWithTimeout } = require('./http');
@@ -22,6 +23,15 @@ function currencyId(currency) {
 function clientIp(ip) {
   const value = String(ip || '').replace(/^::ffff:/, '');
   return /^\d{1,3}(?:\.\d{1,3}){3}$/.test(value) ? value : '127.0.0.1';
+}
+
+// MantaPay requires an email to start APM. Its risk check blocks an email seen
+// on too many checkouts: on 8 Dec 2026 it rejected every checkout (reply 562,
+// Risk Rejected) because all of them sent one shared address. So each checkout
+// sends its own. It is never used to create a HigherPays customer; the payer
+// can replace it on the hosted page.
+function checkoutEmail(order) {
+  return `${String(order).toLowerCase()}.${crypto.randomBytes(4).toString('hex')}@higherpays.com`;
 }
 
 function toMinorUnits(value, errorCode) {
@@ -81,9 +91,7 @@ function buildApmUrl({
     ['Payments', '1'],
     ['Amount', money.amount],
     ['Currency', currencyValue],
-    // MantaPay requires an email to start APM. It is never used to create a
-    // HigherPays customer; the payer can replace it on the hosted page.
-    ['Email', 'customer@higherpays.com'],
+    ['Email', checkoutEmail(order)],
     ['ClientIP', clientIp(ip)],
     ['Order', String(order)],
     ['CPM', String(cpm || config.mantapayCpm)],

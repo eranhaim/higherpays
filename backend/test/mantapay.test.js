@@ -324,10 +324,21 @@ for (const vector of apmFeeVectors) {
     assert.equal(params.getAll('ExtraCostAmount').length, 1);
     assert.equal(params.has('EC'), false);
     assert.equal(params.get('CPM'), '743');
-    assert.equal(params.get('Email'), 'customer@higherpays.com');
     assert.equal(params.get('RetURL'), 'https://higherpays.com/payment-complete');
   });
 }
+
+// 8 Dec 2026: MantaPay's risk check blocked the one shared email and rejected
+// every checkout with reply 562.
+test('direct APM sends a different email on every checkout', () => {
+  const emailOf = () => new URL(apm.buildApmUrl({
+    merchantId: '3771097', hashKey: KEY, contentAmount: 100, checkoutFee: 0,
+    currency: 'EUR', order: 'HP-AB2C-3DEF-4GHJ',
+  })).searchParams.get('Email');
+  const first = emailOf();
+  assert.match(first, /^hp-ab2c-3def-4ghj\.[0-9a-f]{8}@higherpays\.com$/);
+  assert.notEqual(emailOf(), first);
+});
 
 test('direct APM defaults to the proven additive fee mode', () => {
   const params = new URL(apm.buildApmUrl({

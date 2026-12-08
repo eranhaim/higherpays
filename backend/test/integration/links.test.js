@@ -25,6 +25,30 @@ test('a payer sees a readable page when the payment provider is unavailable', as
   }
 });
 
+test('a chat app drawing a link preview does not start a MantaPay checkout', async () => {
+  const t = await createTenant(app);
+  const account = await createAccount(app, t);
+  const link = (await request(app).post(`/workspaces/${t.workspaceId}/links`).set(t.authHeaders)
+    .send({ accountId: account.id, type: 'single_use', amount: 25, currency: 'EUR' }).expect(201)).body;
+  const { apm } = require('../../src/providers/mantapay');
+  const startApm = apm.startApm;
+  let started = 0;
+  apm.startApm = async () => { started += 1; return { redirect: 'https://provider.example/pay' }; };
+  try {
+    for (const agent of ['TelegramBot (like TwitterBot)', 'WhatsApp/2.23.20.0 A', 'Mozilla/5.0 (compatible; LinkPreview/1.0)']) {
+      const res = await request(app).get(`/pay/${link.referenceId}`).set('User-Agent', agent).expect(200);
+      assert.match(res.text, /Secure payment/);
+    }
+    assert.equal(started, 0);
+    await request(app).get(`/pay/${link.referenceId}`)
+      .set('User-Agent', 'Mozilla/5.0 (Linux; Android 10; K) Chrome/158.0.0.0 Mobile Safari/537.36')
+      .expect(302);
+    assert.equal(started, 1);
+  } finally {
+    apm.startApm = startApm;
+  }
+});
+
 test('a single-use link carries its HigherPays order in the public URL and has a deadline', async () => {
   const t = await createTenant(app);
   const account = await createAccount(app, t);

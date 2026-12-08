@@ -36,9 +36,11 @@ const { asyncHandler } = require('./lib/http');
 
 const app = express();
 
-// One reverse proxy (the EC2 nginx) sits in front; trust its X-Forwarded-* so
-// req.ip and req.protocol describe the client, not the proxy.
-app.set('trust proxy', 1);
+// Two reverse proxies sit in front: Caddy on the host, then nginx in the
+// frontend container. Trust both hops' X-Forwarded-* so req.ip and
+// req.protocol describe the client. With one hop trusted, every request had
+// the Docker gateway's IP, and MantaPay saw one IP for every payer.
+app.set('trust proxy', 2);
 app.disable('x-powered-by');
 
 app.use(requestLogger);

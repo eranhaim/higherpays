@@ -30,7 +30,31 @@ const PAYMENT_UNAVAILABLE_PAGE = `<!doctype html>
 </body>
 </html>`;
 
+// Chat apps fetch a link to draw its preview. Starting MantaPay's checkout for
+// them opened an abandoned provider transaction per preview (about 1,000 in
+// two days), which counts against the merchant in MantaPay's risk check.
+// WhatsApp's fetcher is matched only at the start: its in-app browser sends a
+// normal browser user agent.
+const LINK_PREVIEW_AGENTS = /TelegramBot|^WhatsApp\/|facebookexternalhit|Twitterbot|Slackbot|Discordbot|LinkPreview/i;
+
+const LINK_PREVIEW_PAGE = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Secure payment</title>
+<meta property="og:title" content="Secure payment">
+</head>
+<body></body>
+</html>`;
+
 router.get('/:reference', checkoutLimiter.middleware((req) => `${req.ip || 'unknown'}:${req.params.reference}`), asyncHandler(async (req, res) => {
+  if (LINK_PREVIEW_AGENTS.test(req.get('user-agent') || '')) {
+    return res
+      .set('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'")
+      .type('html')
+      .send(LINK_PREVIEW_PAGE);
+  }
+
   const link = await withTransaction(async (c) => {
     const found = (await c.query(
       `SELECT pl.id, pl.workspace_id, pl.amount, pl.checkout_fee, pl.currency, pl.status, pl.expires_at,
