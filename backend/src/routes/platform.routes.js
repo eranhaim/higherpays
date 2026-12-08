@@ -17,6 +17,7 @@ const { sendEmail } = require('../util/email');
 const { validatePasswordStrength, PASSWORD_RULE } = require('../auth/passwords');
 const { grantWorkspaceRole } = require('../services/people');
 const { status: vocab } = require('../schema/entities');
+const { BACKUP_NAME, isBackupStorageConfigured, listBackups, backupDownloadUrl } = require('../lib/backupStorage');
 
 const hashToken = (t) => crypto.createHash('sha256').update(t).digest('hex');
 const router = express.Router();
@@ -666,6 +667,19 @@ router.get('/workspaces/:id/reserve-releases', asyncHandler(async (req, res) => 
     id: r.id, amount: Number(r.amount), currency: r.currency,
     note: r.note, releasedBy: r.released_by, releasedAt: r.released_at,
   })));
+}));
+
+router.get('/backups', asyncHandler(async (req, res) => {
+  if (!isBackupStorageConfigured()) return res.status(503).json({ error: 'backups_not_configured' });
+  res.json({ backups: await listBackups() });
+}));
+
+router.get('/backups/:name/download', asyncHandler(async (req, res) => {
+  if (!isBackupStorageConfigured()) return res.status(503).json({ error: 'backups_not_configured' });
+  if (!BACKUP_NAME.test(req.params.name)) return badRequest(res, 'unknown backup name');
+  // The URL is a bearer credential for the whole database: log the name only.
+  await audit({ actorUserId: uid(req), action: 'platform.backup.download', metadata: { name: req.params.name } });
+  res.json({ url: backupDownloadUrl(req.params.name) });
 }));
 
 module.exports = router;

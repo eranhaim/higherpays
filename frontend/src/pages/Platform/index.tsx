@@ -141,6 +141,7 @@ export default function PlatformPage() {
         actions={
           <>
             <Link className="btn ghost" to="/payments">Back to the console</Link>
+            <Link className="btn ghost" to="/platform/backups">Database backups</Link>
             <button className="btn" onClick={() => setOnboardOpen(true)}>Add agency</button>
           </>
         }

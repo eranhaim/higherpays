@@ -110,6 +110,13 @@ export interface PlatformUser {
   memberships: Array<{ workspaceId: string; workspaceName: string; role: string; status: string }>;
 }
 
+/** A full database dump in the backup bucket. */
+export interface PlatformBackup {
+  name: string;
+  size: number;
+  createdAt: string;
+}
+
 const opts = { skipWorkspace: true };
 
 export const platformApi = {
@@ -181,4 +188,11 @@ export const platformApi = {
   listReserveReleases: (workspaceId: string) =>
     api.get<Array<{ id: string; amount: number; currency: string; note: string | null; releasedBy: string; releasedAt: string }>>(
       `/platform/workspaces/${workspaceId}/reserve-releases`, opts),
+
+  listBackups: () =>
+    api.get<{ backups: PlatformBackup[] }>('/platform/backups', opts),
+
+  /** A link that downloads the dump straight from storage for 10 minutes. */
+  backupDownloadUrl: (name: string) =>
+    api.get<{ url: string }>(`/platform/backups/${encodeURIComponent(name)}/download`, opts),
 };

@@ -17,6 +17,7 @@ import CustomersPage from './pages/Customers';
 import AnalyticsPage from './pages/Analytics';
 import SettingsPage from './pages/Settings';
 import PlatformPage from './pages/Platform';
+import PlatformBackupsPage from './pages/PlatformBackups';
 import ArchivePage from './pages/Archive';
 
 /**
@@ -43,6 +44,7 @@ export default function App() {
             {/* The operator console is a tier above workspaces, so it sits
                 outside the workspace shell and gates on its own check. */}
             <Route path="/platform" element={<PlatformPage />} />
+            <Route path="/platform/backups" element={<PlatformBackupsPage />} />
             <Route element={<Layout />}>
               <Route element={<PermissionGuard />}>
                 <Route path="/payments" element={<PaymentsPage />} />

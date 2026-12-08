@@ -92,6 +92,14 @@ const config = {
   marketplaceWebhookUrl: process.env.MARKETPLACE_WEBHOOK_URL || null,
   marketplaceWebhookSigningSecret: process.env.MARKETPLACE_WEBHOOK_SIGNING_SECRET || null,
 
+  // The S3-compatible bucket that deploy/backup-postgres.sh uploads database
+  // dumps to. The platform console lists them and hands out download links.
+  backupS3Bucket: process.env.BACKUP_S3_BUCKET || null,
+  backupS3Endpoint: process.env.BACKUP_S3_ENDPOINT || null,
+  backupS3Region: process.env.BACKUP_S3_REGION || 'us-east-1',
+  backupS3AccessKeyId: process.env.BACKUP_S3_ACCESS_KEY_ID || null,
+  backupS3SecretAccessKey: process.env.BACKUP_S3_SECRET_ACCESS_KEY || null,
+
   // Browser origins allowed to call the API directly. In production the
   // frontend is served from the same origin (nginx proxies /api), so this
   // only matters for local development and any future separate host.
@@ -114,6 +122,7 @@ config.integrations = [
   { name: 'MantaPay Search API credentials', enabled: Boolean(config.mantapayApiEmail && config.mantapayApiUsername && config.mantapayApiPassword && config.mantapayAppToken && config.mantapaySearchSalt), needs: 'MANTAPAY_API_EMAIL, MANTAPAY_API_USERNAME, MANTAPAY_API_PASSWORD, MANTAPAY_APP_TOKEN, MANTAPAY_SEARCH_SALT' },
   { name: 'MantaPay refunds', enabled: config.mantapayRefundEnabled, needs: 'MANTAPAY_REFUND_ENABLED=true' },
   { name: 'Telegram notifications', enabled: Boolean(config.telegramBotToken), needs: 'TELEGRAM_BOT_TOKEN' },
+  { name: 'Database backup downloads', enabled: Boolean(config.backupS3Bucket && config.backupS3Endpoint && config.backupS3AccessKeyId && config.backupS3SecretAccessKey), needs: 'BACKUP_S3_BUCKET, BACKUP_S3_ENDPOINT, BACKUP_S3_ACCESS_KEY_ID, BACKUP_S3_SECRET_ACCESS_KEY' },
   { name: 'Marketplace checkout', enabled: Boolean(
     config.marketplaceIntegrationApiKeyHash
     && config.marketplaceWorkspaceId
