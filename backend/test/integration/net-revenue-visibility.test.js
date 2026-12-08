@@ -175,7 +175,8 @@ test('an admin keeps the full fee breakdown', async () => {
   assert.equal(payment.platformFee, 13);
 
   const { columns, rows } = await getCsv(t, t.authHeaders);
-  assert.equal(rows[0][columns.indexOf('Gross Revenue')], '100.00 EUR');
+  assert.equal(rows[0][columns.indexOf('Gross Revenue')], '100.00');
+  assert.equal(rows[0][columns.indexOf('Currency')], 'EUR');
   assert.equal(rows[0][columns.indexOf('Platform Fee')], '13.0000');
   assert.equal(rows[0][columns.indexOf('Net Revenue')], '87.00');
 

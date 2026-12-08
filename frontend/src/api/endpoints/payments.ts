@@ -3,6 +3,7 @@ import { workspacePath } from '../workspacePath';
 import type { Page } from '../types';
 import type { WorkspaceLabels } from '../types';
 import type { LinkType, ReassignImpact, ReassignInput } from './links';
+import { detectedTZ } from '../../business/timezone';
 
 /** Mirrors PAYMENT_STATUS in the schema. */
 export type PaymentStatus = 'pending' | 'paid' | 'failed' | 'refunded' | 'superseded';
@@ -260,6 +261,7 @@ export function getPaymentExportColumns(labels: WorkspaceLabels): ExportColumn[]
   { key: 'gross', label: 'Gross Revenue', feesOnly: true },
   { key: 'fee', label: 'Platform Fee', feesOnly: true },
   { key: 'net', label: 'Net Revenue' },
+  { key: 'currency', label: 'Currency' },
   { key: 'customer', label: 'Customer' },
   { key: 'telegram', label: 'Telegram' },
   { key: 'creator', label: labels.account },
@@ -337,6 +339,8 @@ export const paymentsApi = {
     const qs = filterParams(filters);
     if (options.columns?.length) qs.set('columns', options.columns.join(','));
     if (options.limit) qs.set('limit', String(options.limit));
+    // The date filter picks whole days in the browser's zone; the file's dates must too.
+    qs.set('tz', detectedTZ());
     return api.download(workspacePath(`/payments/export?${qs.toString()}`), 'payments.csv');
   },
 

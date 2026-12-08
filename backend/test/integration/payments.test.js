@@ -393,3 +393,22 @@ test('a date filter that is not a date is refused, and a real range still totals
   assert.equal((await request(app).get(`${base}/summary${beforeSale}`).set(t.authHeaders).expect(200))
     .body.grossContent, 0);
 });
+
+// The date filter picks whole days in the browser's zone. The export wrote UTC,
+// so a sale made after midnight in Israel was dated the day before and looked
+// out of range in the file (OnlyElite, 11 Nov).
+test('the export dates each payment in the zone the caller filtered in, and carries its currency', async () => {
+  const t = await createTenant(app);
+  const account = await createAccount(app, t);
+  const { paymentId } = await paySale(app, t, account, 40);
+  await pool.query("UPDATE payments SET occurred_at = '2026-11-10T22:30:05Z' WHERE id = $1", [paymentId]);
+  const exportPath = `/workspaces/${t.workspaceId}/payments/export`;
+
+  const csv = (await request(app).get(`${exportPath}?tz=Asia/Jerusalem`).set(t.authHeaders).expect(200)).text;
+  const [header, row] = csv.replace('﻿', '').trim().split('\r\n').map((line) => line.split(','));
+  assert.equal(row[header.indexOf('Date (Asia/Jerusalem)')], '2026-11-11 00:30:05');
+  assert.equal(row[header.indexOf('Gross Revenue')], '40.00');
+  assert.equal(row[header.indexOf('Currency')], 'EUR');
+
+  await request(app).get(`${exportPath}?tz=Not/AZone`).set(t.authHeaders).expect(400);
+});

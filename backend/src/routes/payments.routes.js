@@ -362,15 +362,19 @@ router.get('/filters', requirePermission('payments.view'), asyncHandler(async (r
 // net it is the platform fee by subtraction. Net is the figure a scoped caller
 // is paid on, so it stays, and it is read off the ledger rather than
 // recalculated here.
-const exportColumns = (labels, { showProviderName = false } = {}) => [
-  { key: 'date', header: 'Date', value: (r) => new Date(r.occurred_at).toISOString() },
+//
+// Money columns are bare numbers with the currency in its own column, so the
+// file sums in a spreadsheet and one currency can be filtered out of it.
+const exportColumns = (labels, { showProviderName = false, timeZone, dateFormat }) => [
+  { key: 'date', header: `Date (${timeZone})`, value: (r) => dateFormat.format(new Date(r.occurred_at)) },
   { key: 'reference', header: 'HigherPays Order', value: (r) => r.link_reference },
   { key: 'providerTransaction', header: showProviderName ? 'MantaPay Transaction ID' : 'Provider Transaction ID', value: (r) => r.provider_transaction_id },
   { key: 'status', header: 'Status', value: (r) => r.status },
-  { key: 'gross', header: 'Gross Revenue', feesOnly: true, value: (r) => `${r.amount} ${r.currency}` },
+  { key: 'gross', header: 'Gross Revenue', feesOnly: true, value: (r) => r.amount },
   { key: 'fee', header: 'Platform Fee', feesOnly: true, value: (r) => r.platform_fee },
   { key: 'net', header: 'Net Revenue',
     value: (r) => (r.distributable == null ? null : Number(r.distributable).toFixed(2)) },
+  { key: 'currency', header: 'Currency', value: (r) => r.currency },
   { key: 'customer', header: 'Customer', value: (r) => r.customer },
   { key: 'telegram', header: 'Telegram', value: (r) => r.customer_telegram },
   { key: 'creator', header: labels.account, value: (r) => r.account },
@@ -378,11 +382,26 @@ const exportColumns = (labels, { showProviderName = false } = {}) => [
   { key: 'category', header: 'Category', value: (r) => r.category },
 ];
 
-// GET /export?columns&limit — the filtered list as CSV. Capped so a runaway
+// `2026-11-11 00:30:00` in one time zone. Throws a RangeError for an unknown zone.
+const exportDateFormat = (timeZone) => new Intl.DateTimeFormat('sv-SE', {
+  timeZone, hour12: false,
+  year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit',
+});
+
+// GET /export?columns&limit&tz — the filtered list as CSV. Capped so a runaway
 // range cannot hold a connection open building a file nobody can open.
+//
+// Dates are written in `tz`, the zone the caller's date filter picked whole
+// days in. In UTC, a sale made after midnight in Israel read as the day
+// before, so a filtered file seemed to hold sales from outside its range.
 const EXPORT_MAX_ROWS = 20000;
 router.get('/export', requirePermission('payments.export'), asyncHandler(async (req, res) => {
   assertDateFilter(req.query);
+  const timeZone = typeof req.query.tz === 'string' && req.query.tz ? req.query.tz : 'UTC';
+  let dateFormat;
+  try { dateFormat = exportDateFormat(timeZone); }
+  catch { return badRequest(res, 'tz must be an IANA time zone', ['tz']); }
   const seesFees = hasPermission(req.access, 'data.view_all');
   const workspace = (await query(
     'SELECT account_label, agent_label FROM workspaces WHERE id=$1',
@@ -391,7 +410,7 @@ router.get('/export', requirePermission('payments.export'), asyncHandler(async (
   const columnsForWorkspace = exportColumns({
     account: workspace.account_label,
     agent: workspace.agent_label,
-  }, { showProviderName });
+  }, { showProviderName, timeZone, dateFormat });
   // No `columns` means every column the caller may see.
   const requested = typeof req.query.columns === 'string' && req.query.columns.trim()
     ? new Set(req.query.columns.split(',').map((k) => k.trim()))
