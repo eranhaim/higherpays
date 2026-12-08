@@ -218,6 +218,23 @@ test('an outcome with an unexpected amount is skipped without holding back the o
   assert.deepEqual(await paymentsOf(odd.id), []);
 });
 
+// The status API reports a charge MantaPay converted to the card's currency
+// without the order amount. Three USD links paid by EUR cards on 1 Dec stayed
+// "waiting for payment" because of it.
+test('an approval charged in another currency is recorded at the link price', async () => {
+  const tenant = await createTenant(app);
+  const account = await createAccount(app, tenant);
+  const link = await createLink(tenant, account);
+  const ws = await workspaceOf(tenant);
+
+  await withStubbedStatus([statusReply('approved', '900500', { gross_amount: 46.61, unit: 'USD' })], () => reconcile(ws));
+
+  const payments = (await pool.query(
+    'SELECT status, amount, currency FROM payments WHERE payment_link_id = $1', [link.id])).rows;
+  assert.deepEqual(payments, [{ status: 'paid', amount: '40.00', currency: 'EUR' }]);
+  assert.equal(await salesOf(link.id), 1);
+});
+
 // A notification that failed on arrival (a timeout, or a payload the code could
 // not read yet) is the only record of some approvals: MantaPay's status API
 // reports a converted charge without the original order amount.

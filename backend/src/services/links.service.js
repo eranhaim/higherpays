@@ -83,12 +83,19 @@ async function expireLink(ws, link, summary, via) {
   summary.updated.push({ linkId: link.id, to: 'expired', via });
 }
 
-const amountFrom = (providerAmount, link) => (providerAmount != null
-  ? Number(providerAmount)
-  : Number(link.amount || 0) + Number(link.checkout_fee || 0));
-
-const currencyFrom = (providerCurrency, link) =>
-  (providerCurrency || link.currency || 'EUR').toString().toUpperCase();
+// The money of one provider attempt, as the order was placed. MantaPay may
+// charge a card in another currency than the link's (USD links paid by EUR
+// cards on 1 Dec). The webhook then still carries the order amount, but the
+// status API reports only the converted charge, so the reconciler refused
+// those payments for good. The order was the link's price: record that.
+function orderedMoney(providerAmount, providerCurrency, link) {
+  const linkCurrency = link.currency.toUpperCase();
+  const chargedCurrency = (providerCurrency || linkCurrency).toString().toUpperCase();
+  if (providerAmount == null || chargedCurrency !== linkCurrency) {
+    return { gross: Number(link.amount || 0) + Number(link.checkout_fee || 0), currency: linkCurrency };
+  }
+  return { gross: Number(providerAmount), currency: linkCurrency };
+}
 
 async function reconcileReusableLink(ws, link, statusResp, summary) {
   for (const [index, transaction] of (statusResp.transactions || []).entries()) {
@@ -96,8 +103,7 @@ async function reconcileReusableLink(ws, link, statusResp, summary) {
     const recorded = await recordOutcome(ws, link, {
       providerTransactionId: transaction.transId,
       status: transaction.status,
-      gross: amountFrom(transaction.amount, link),
-      currency: currencyFrom(transaction.currency, link),
+      ...orderedMoney(transaction.amount, transaction.currency, link),
       declineCode: transaction.replyCode,
       declineReason: transaction.replyDesc,
       declineCodeSource: DECLINE_SOURCE.status,
@@ -122,8 +128,7 @@ async function reconcileSingleUseLink(ws, link, statusResp, summary) {
     const recorded = await recordOutcome(ws, link, {
       providerTransactionId: statusResp.transaction_id || ('ref-' + link.reference_id),
       status: st,
-      gross: amountFrom(statusResp.gross_amount, link),
-      currency: currencyFrom(statusResp.unit, link),
+      ...orderedMoney(statusResp.gross_amount, statusResp.unit, link),
       declineCode: statusResp.payment_request_status_id,
       declineReason: statusResp.reply_description,
       declineCodeSource: DECLINE_SOURCE.status,
@@ -258,8 +263,7 @@ async function sweepLateApprovals(ws, summary) {
     const recorded = await recordOutcome(ws, link, {
       providerTransactionId: statusResp.transaction_id,
       status: 'approved',
-      gross: amountFrom(statusResp.gross_amount, link),
-      currency: currencyFrom(statusResp.unit, link),
+      ...orderedMoney(statusResp.gross_amount, statusResp.unit, link),
       rawPayload: statusResp,
     }, summary);
     if (!recorded) continue;
